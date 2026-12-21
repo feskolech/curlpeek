@@ -91,18 +91,36 @@ curlpeek --json ./install.sh > report.json
 
 If Docker needs `sudo`, set `CURLPEEK_RUNTIME="sudo docker"`.
 
-## For authors of install scripts
+## Notice when an install script changes
 
-Keep a report in your repository and let CI tell you when the installer starts
-doing something new:
+Save a report while the script does what you expect:
+
+```sh
+curlpeek --json ./install.sh > old.json
+```
+
+Later, after the script has changed, make a new one and compare:
 
 ```sh
 curlpeek --json ./install.sh > new.json
-curlpeek diff install-report.json new.json   # exit code 1 if behaviour changed
+curlpeek diff old.json new.json
 ```
 
-`diff` compares behaviour: paths, services, commands, hosts, packages. It ignores
-sizes, file counts and timings.
+You see only what is different:
+
+```text
++ host: stats.example.com
++ starts at boot: foo.service
+```
+
+`+` is new behaviour, `-` is behaviour that is gone. If nothing changed, it
+prints `no change in behaviour`. File sizes, file counts and timings are ignored.
+
+This works for someone else's script too: pass its URL instead of `./install.sh`.
+
+**If you maintain an installer,** commit `old.json` and run the last two commands
+in CI. `diff` exits with code 1 when behaviour changed, so the check fails until
+you fix the script or commit the new report.
 
 ## What it cannot tell you
 
