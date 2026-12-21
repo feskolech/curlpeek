@@ -26,12 +26,31 @@ const usage = `curlpeek - see what an install script does before you run it
   curl -fsSL https://example.com/install.sh | curlpeek
   curlpeek https://example.com/install.sh -- --yes
   curlpeek ./install.sh
+  curlpeek --os fedora ./install.sh
   curlpeek diff old.json new.json
+  curlpeek clean                      remove sandbox images and leftovers
 
 Everything after "--" is passed to the script. Needs Docker or Podman.
 
 Flags:
 `
+
+// systems maps --os names to base images.
+var systems = map[string]string{
+	"ubuntu": "ubuntu:24.04",
+	"debian": "debian:13-slim",
+	"fedora": "fedora:latest",
+	"arch":   "archlinux:latest",
+	"alpine": "alpine:3",
+}
+
+func osNames() []string {
+	set := map[string]bool{}
+	for k := range systems {
+		set[k] = true
+	}
+	return sorted(set)
+}
 
 // splitArgs separates curlpeek's own arguments from the script's.
 func splitArgs(args []string) (own, script []string) {
@@ -110,10 +129,23 @@ func run() (int, error) {
 		return runDiff(own[1], own[2])
 	}
 
+	if len(own) > 0 && own[0] == "clean" {
+		if len(own) != 1 {
+			return 2, errors.New("usage: curlpeek clean")
+		}
+		rt, err := findRuntime()
+		if err != nil {
+			return 2, err
+		}
+		return 0, rt.clean(context.Background())
+	}
+
 	fs := flag.NewFlagSet("curlpeek", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	shell := fs.String("shell", "", "interpreter: sh, bash or zsh (default: from the shebang, else sh)")
-	base := fs.String("image", "ubuntu:24.04", "Debian or Ubuntu base image")
+	osName := fs.String("os", "ubuntu", "system to test on: "+strings.Join(osNames(), ", "))
+	base := fs.String("image", "", "exact base image instead of --os, e.g. debian:12")
+	remove := fs.Bool("rm", false, "remove the sandbox image afterwards")
 	limit := fs.Duration("timeout", 5*time.Minute, "stop the script after this long")
 	rebuild := fs.Bool("rebuild", false, "rebuild the sandbox image")
 	showVersion := fs.Bool("version", false, "print the version")
@@ -138,6 +170,13 @@ func run() (int, error) {
 	}
 	if *limit < time.Second {
 		return 2, errors.New("timeout must be at least 1s")
+	}
+	if *base == "" {
+		img, ok := systems[*osName]
+		if !ok {
+			return 2, fmt.Errorf("unknown system %q; use one of %s, or --image", *osName, strings.Join(osNames(), ", "))
+		}
+		*base = img
 	}
 	src := fs.Arg(0)
 	if src == "" {
@@ -164,6 +203,9 @@ func run() (int, error) {
 	image, err := rt.ensureImage(ctx, *base, *rebuild)
 	if err != nil {
 		return 2, err
+	}
+	if *remove {
+		defer rt.removeImage(image)
 	}
 	fmt.Fprintln(os.Stderr, "curlpeek: running the script in a throwaway container...")
 	out, err := rt.runProbe(ctx, image, script, *shell, scriptArgs, *limit)

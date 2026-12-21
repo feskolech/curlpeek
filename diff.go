@@ -90,6 +90,9 @@ func runDiff(oldName, newName string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	if a.Image != b.Image {
+		fmt.Fprintf(os.Stderr, "curlpeek: note: comparing %s with %s\n", clean(a.Image), clean(b.Image))
+	}
 	d := diffReports(a, b)
 	if len(d) == 0 {
 		fmt.Println("no change in behaviour")

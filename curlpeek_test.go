@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"reflect"
@@ -114,10 +115,35 @@ func TestDiff(t *testing.T) {
 	}
 }
 
+func TestCanonical(t *testing.T) {
+	for in, want := range map[string]string{"/lib/a": "/usr/lib/a", "/sbin/a": "/usr/bin/a", "/usr/lib64/a": "/usr/lib/a", "/etc/a": "/etc/a"} {
+		if got := canonical(in); got != want {
+			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestImageTag(t *testing.T) {
+	old := map[string][]byte{"entry.sh": []byte("1")}
+	p1, t1 := imageTag("ubuntu:24.04", old)
+	p2, t2 := imageTag("ubuntu:24.04", map[string][]byte{"entry.sh": []byte("2")})
+	if p1 != p2 || t1 == t2 {
+		t.Errorf("a new probe must keep the prefix and change the tag: %s %s", t1, t2)
+	}
+	if p, _ := imageTag("ubuntu-24.04", old); p == p1 {
+		t.Error("different images must not share a prefix")
+	}
+	if _, tag := imageTag("Reg.io:5000/x/"+strings.Repeat("y", 200)+"@sha256:ab", old); len(tag) > 128 || strings.ContainsAny(tag, ":/@") {
+		t.Errorf("bad tag %q", tag)
+	}
+}
+
 func TestEndToEnd(t *testing.T) {
 	if os.Getenv("CURLPEEK_E2E") == "" {
 		t.Skip("set CURLPEEK_E2E=1 to run against a real container runtime")
 	}
+	name := cmp.Or(os.Getenv("CURLPEEK_E2E_OS"), "ubuntu")
+	base := cmp.Or(systems[name], name)
 	script, err := os.ReadFile("testdata/kitchen-sink.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +153,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	image, err := rt.ensureImage(ctx, "ubuntu:24.04", false)
+	image, err := rt.ensureImage(ctx, base, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,12 +176,22 @@ func TestEndToEnd(t *testing.T) {
 	}
 	has("setuid", r.Setuid, "demo-suid")
 	has("sensitive", r.Sensitive, "/etc/cron.d/demo")
-	has("removed", r.Removed, "/etc/issue.net")
+	has("removed", r.Removed, "/etc/shells")
 	has("hosts", r.Hosts, "example.com")
 	has("direct", r.DirectIPs, "1.1.1.1:80")
-	has("sudo", r.Sudo, "useradd -r demo-user")
+	has("sudo", r.Sudo, "demo-user")
 	has("temp", r.TempLeft, "/tmp/tmp.")
-	if !slices.Contains(r.Services, Service{"demo.service", true}) {
+	has("packages", r.Packages, "tree")
+	for _, g := range r.Added {
+		if strings.HasSuffix(g.Path, "/tree") {
+			t.Errorf("package file counted as the script's own: %v", g)
+		}
+	}
+	service := "demo.service"
+	if name == "alpine" {
+		service = "demo"
+	}
+	if !slices.Contains(r.Services, Service{service, true}) {
 		t.Errorf("services = %v", r.Services)
 	}
 	var e []string

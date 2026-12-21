@@ -70,7 +70,7 @@ There are also `.deb`, `.rpm` and `.apk` packages on the
 [releases page](https://github.com/feskolech/curlpeek/releases), and
 `go install github.com/feskolech/curlpeek@latest`.
 
-The first run builds a sandbox image from `ubuntu:24.04`.
+The first run on each system spends about half a minute preparing the sandbox.
 
 ## Usage
 
@@ -79,17 +79,31 @@ curl -fsSL https://example.com/install.sh | curlpeek
 curlpeek https://example.com/install.sh -- --yes   # arguments for the script
 curlpeek ./install.sh
 curlpeek --json ./install.sh > report.json
+curlpeek --os fedora ./install.sh                  # test on another system
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--json` | full report as JSON |
-| `--image` | another Debian or Ubuntu base image |
+| `--os` | system to test on: `ubuntu` (default), `debian`, `fedora`, `arch`, `alpine` |
+| `--image` | an exact base image instead, such as `debian:12` or `fedora:42` |
+| `--rm` | remove the sandbox image afterwards |
 | `--shell` | `sh`, `bash` or `zsh`; by default taken from the shebang |
 | `--timeout` | stop the script after this long, 5 minutes by default |
 | `--rebuild` | rebuild the sandbox image from scratch |
 
 If Docker needs `sudo`, set `CURLPEEK_RUNTIME="sudo docker"`.
+
+### Disk space
+
+The container is deleted after every check, with everything the script downloaded.
+The sandbox image stays, so that the next check starts at once: about 150 MB for
+Alpine, 450 MB for Debian and Ubuntu, 700 MB for Fedora and 1 GB for Arch. A new
+curlpeek version replaces the old image the next time you use that system.
+
+```sh
+curlpeek clean   # remove all sandbox images and leftover containers
+```
 
 ## Notice when an install script changes
 
@@ -130,10 +144,12 @@ boundary.** Do not feed it scripts you believe are hostile.
 - A script can detect the container and behave differently, or tamper with the
   report: it has root there.
 - The container has network access, including to your local network.
-- It always starts from a clean Ubuntu, or another Debian-based `--image`. On
-  Fedora, Arch or Alpine an installer may take a different path, and that path is
-  not in the report.
-- `systemctl` is a stand-in that records calls. Services are never really started,
+- It starts from a clean system with a few common tools added (`curl`, `git`,
+  `python3`, `sudo`, `zsh` and similar). Next to the software you already have,
+  an installer may do other things.
+- Installers often take a different path on each distribution, so pick your own
+  with `--os`. The official Arch image exists only for x86-64.
+- `systemctl`, or OpenRC on Alpine, is a stand-in that records calls. Services are never really started,
   so whatever they would do later is not in the report.
 - Hosts come from DNS queries. Connections to bare IP addresses are sampled four
   times a second, so very short ones can be missed, and UDP is not covered.

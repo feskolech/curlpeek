@@ -86,7 +86,7 @@ func render(w io.Writer, r *Report, color bool) {
 	}
 	const bold, green, yellow, red, cyan = "1", "1;32", "1;33", "1;31", "1;36"
 
-	fmt.Fprintf(w, "%s  (%s, sha256 %.12s)\n", paint(bold, oneLine(r.Source, 120)), r.Shell, r.SHA256)
+	fmt.Fprintf(w, "%s  (%s on %s, sha256 %.12s)\n", paint(bold, oneLine(r.Source, 120)), r.Shell, oneLine(r.Image, 80), r.SHA256)
 	switch {
 	case r.TimedOut:
 		fmt.Fprintln(w, paint(red, fmt.Sprintf("stopped by the time limit or killed after %ds: the report is partial", r.Seconds)))

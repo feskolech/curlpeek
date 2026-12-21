@@ -2,7 +2,8 @@
 # entry.sh LIMIT_SECONDS SHELL [script args...]; the script is /script, results go to /out
 limit=$1; shell=$2; shift 2
 umask 022
-mkdir -p /out/before /out/after /run/systemd/system
+mkdir -p /out/before /out/after
+if command -v systemctl >/dev/null; then mkdir -p /run/systemd/system; else : > /out/openrc; fi
 : > /out/systemctl.log; chmod 666 /out/systemctl.log
 
 up=$(awk '/^nameserver/{print $2; exit}' /etc/resolv.conf)
@@ -13,7 +14,7 @@ sleep 0.3
 echo 'nameserver 127.0.0.1' > /etc/resolv.conf
 
 manifest() {
-  find / -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /out \) -prune -o \
+  /curlpeek-find / -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /out \) -prune -o \
     -printf '%y\t%m\t%s\t%T@\t%U\t%p\0' 2>/dev/null
 }
 watched() {
@@ -23,7 +24,18 @@ watched() {
     [ -f "$f" ] && head -c 262144 "$f" > "$1/${f//\//%}"
   done
 }
-packages() { dpkg-query -W -f '${Package}\n' 2>/dev/null | sort -u; }
+packages() {
+  if command -v dpkg-query; then dpkg-query -W -f '${Package}\n'
+  elif command -v rpm; then rpm -qa --qf '%{NAME}\n'
+  elif command -v pacman; then pacman -Qq
+  else apk info; fi 2>/dev/null | grep -v / | sort -u
+}
+package_files() {
+  if command -v dpkg-query >/dev/null; then cat /var/lib/dpkg/info/"$1".list /var/lib/dpkg/info/"$1":*.list
+  elif command -v rpm >/dev/null; then rpm -ql "$1"
+  elif command -v pacman >/dev/null; then pacman -Qlq "$1"
+  else apk info -qL "$1" | sed 's|^|/|'; fi 2>/dev/null
+}
 
 packages > /out/pkgs.before; watched /out/before; manifest > /out/pre
 conns() {
@@ -37,14 +49,18 @@ cd /home/dev || exit 1
 start=$(date +%s)
 timeout -k 5 "$limit" runuser -u dev -- env HOME=/home/dev USER=dev LOGNAME=dev SHELL=/bin/bash \
   "$shell" -s -- "$@" < /script > /out/log 2>&1
-echo $? > /out/rc
-echo $(( $(date +%s) - start )) > /out/secs
+rc=$?
+secs=$(( $(date +%s) - start ))
+echo $rc > /out/rc
+echo $secs > /out/secs
+# Implementations of timeout disagree on the exit code, so check the clock.
+if [ $rc -ne 0 ] && [ $secs -ge "$limit" ]; then : > /out/timedout; fi
 sleep 0.5
 kill $sampler; wait $sampler 2>/dev/null; conns
 
 manifest > /out/post; watched /out/after; packages > /out/pkgs.after
 comm -13 /out/pkgs.before /out/pkgs.after | while read -r p; do
-  cat /var/lib/dpkg/info/"$p".list /var/lib/dpkg/info/"$p":*.list 2>/dev/null
+  package_files "$p" < /dev/null
 done > /out/pkgfiles
 tail -c 4000 /out/log > /out/logtail
 exit 0

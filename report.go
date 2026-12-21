@@ -72,12 +72,16 @@ type entry struct {
 
 // Side effects of the package manager and logs, not of the script itself.
 var noise = []string{"/tmp/", "/var/tmp/", "/run/", "/var/cache/", "/var/log/", "/var/lib/apt/", "/var/lib/dpkg/",
-	"/var/lib/pam/", "/var/lib/systemd/", "/root/.cache/", "/etc/ld.so.cache", "/etc/.pwd.lock"}
+	"/var/lib/pam/", "/var/lib/systemd/", "/root/.cache/", "/etc/ld.so.cache", "/etc/.pwd.lock",
+	"/var/lib/rpm/", "/var/lib/dnf/", "/usr/lib/sysimage/", "/var/lib/pacman/", "/etc/pacman.d/gnupg/", "/lib/apk/", "/usr/lib/apk/",
+	"/etc/apk/world"}
 
 var (
-	sensitiveRe = regexp.MustCompile(`^/etc/(cron|sudoers|apt/(sources|keyrings|trusted)|yum|ssh/|sysctl|modules-load|profile\.d/|ld\.so\.(conf|preload)|xdg/autostart|pam\.d/)|/authorized_keys$|^/usr/share/keyrings/|^/var/spool/cron/|/\.config/autostart/|/\.ssh/`)
+	sensitiveRe = regexp.MustCompile(`^/etc/(cron|sudoers|apt/(sources|keyrings|trusted)|yum|pki/rpm-gpg/|apk/|ssh/|sysctl|modules-load|profile\.d/|ld\.so\.(conf|preload)|xdg/autostart|pam\.d/)|/authorized_keys$|^/usr/share/keyrings/|^/var/spool/cron/|/\.config/autostart/|/\.ssh/`)
 	unitRe      = regexp.MustCompile(`^(?:/etc|/usr/lib)/systemd/(?:system|user)/([^/]+\.(?:service|timer|socket))$`)
 	wantsRe     = regexp.MustCompile(`/systemd/(?:system|user)/[^/]+\.(?:wants|requires)/([^/]+)$`)
+	initRe      = regexp.MustCompile(`^/etc/init\.d/([^/]+)$`)
+	runlevelRe  = regexp.MustCompile(`^/etc/runlevels/[^/]+/([^/]+)$`)
 	queryRe     = regexp.MustCompile(`query\[[^\]]+\] (\S+) from`)
 	replyRe     = regexp.MustCompile(`reply \S+ is (\S+)`)
 	sudoRe      = regexp.MustCompile(`COMMAND=(.*)`)
@@ -142,12 +146,21 @@ func minus(a, b []string) []string {
 	return out
 }
 
-// usrMerge maps /lib/x to /usr/lib/x, since dpkg lists use the old paths.
-func usrMerge(p string) string {
+// canonical hides merged directories (/lib is /usr/lib, on some systems
+// /usr/sbin is /usr/bin), because package lists may use either spelling.
+// It is only good for comparing paths, not for showing them.
+func canonical(p string) string {
 	for _, d := range []string{"/bin/", "/sbin/", "/lib/", "/lib64/"} {
 		if strings.HasPrefix(p, d) {
-			return "/usr" + p
+			p = "/usr" + p
+			break
 		}
+	}
+	if s, ok := strings.CutPrefix(p, "/usr/sbin/"); ok {
+		return "/usr/bin/" + s
+	}
+	if s, ok := strings.CutPrefix(p, "/usr/lib64/"); ok {
+		return "/usr/lib/" + s
 	}
 	return p
 }
@@ -160,17 +173,22 @@ func buildReport(out map[string][]byte) (*Report, error) {
 	}
 	r := &Report{}
 	r.ExitCode, _ = strconv.Atoi(strings.TrimSpace(string(out["rc"])))
-	r.TimedOut = r.ExitCode == 124 || r.ExitCode == 137
+	_, late := out["timedout"]
+	r.TimedOut = late || r.ExitCode == 137
 	r.Seconds, _ = strconv.Atoi(strings.TrimSpace(string(out["secs"])))
 	r.LogTail = string(out["logtail"])
 
 	pre, post := parseManifest(out["pre"]), parseManifest(out["post"])
 	owned := map[string]bool{}
 	for _, l := range lines(out["pkgfiles"]) {
-		owned[usrMerge(l)] = true
+		owned[canonical(l)] = true
 	}
 	r.Packages = minus(lines(out["pkgs.after"]), lines(out["pkgs.before"]))
 
+	unit, boot := unitRe, wantsRe
+	if _, ok := out["openrc"]; ok {
+		unit, boot = initRe, runlevelRe
+	}
 	units, enabled := map[string]bool{}, map[string]bool{}
 	fresh := map[string]int64{}
 	for p, e := range post {
@@ -193,10 +211,10 @@ func buildReport(out map[string][]byte) (*Report, error) {
 		if isNoise(p) {
 			continue
 		}
-		if m := unitRe.FindStringSubmatch(p); m != nil {
+		if m := unit.FindStringSubmatch(p); m != nil {
 			units[m[1]] = true
 		}
-		if m := wantsRe.FindStringSubmatch(p); m != nil {
+		if m := boot.FindStringSubmatch(p); m != nil {
 			enabled[m[1]] = true
 		}
 		if sensitiveRe.MatchString(p) {
@@ -206,7 +224,7 @@ func buildReport(out map[string][]byte) (*Report, error) {
 		if e.kind != "f" {
 			size = 0
 		}
-		if owned[p] {
+		if owned[canonical(p)] {
 			r.PackageFiles++
 			r.PackageBytes += size
 			continue
