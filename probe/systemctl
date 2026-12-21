@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stand-in for systemctl: the container has no running init.
+# Every call is logged; enable/disable still act on unit files.
+echo "$*" >> /out/systemctl.log 2>/dev/null
+now=; for a in "$@"; do [ "$a" = --now ] || now="$now $a"; done
+case " $* " in
+  *" is-system-running "*) echo running ;;
+  *" --version "*) exec /usr/bin/systemctl --version ;;
+  *" enable "*|*" disable "*) /usr/bin/systemctl --root=/ $now >/dev/null 2>&1 ;;
+  *" is-active "*) echo inactive; exit 3 ;;
+  *" is-enabled "*) exec /usr/bin/systemctl --root=/ "$@" ;;
+esac
+exit 0

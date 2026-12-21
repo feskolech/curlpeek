@@ -1,0 +1,23 @@
+version: 2
+project_name: curlpeek
+builds:
+  - env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+checksum:
+  name_template: checksums.txt
+nfpms:
+  - file_name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    maintainer: feskolech <feskolech@users.noreply.github.com>
+    homepage: https://github.com/feskolech/curlpeek
+    description: See what an install script does before you run it.
+    license: MIT
+    formats: [deb, rpm, apk]
+release:
+  github: {owner: feskolech, name: curlpeek}
