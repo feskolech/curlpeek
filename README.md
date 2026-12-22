@@ -1,13 +1,15 @@
 # curlpeek
 
 See what an install script does to a system **before** you run it on yours.
+It does not guess from the code: it runs the script in a container and shows you
+the result.
 
 ```console
 $ curl -fsSL https://ollama.com/install.sh | curlpeek
 ```
 
 ```text
-stdin  (sh, sha256 17659c2456c9)
+stdin  (sh on ubuntu:24.04, sha256 17659c2456c9)
 finished in 47s
 
 + adds 82 files, 2.8 GB
@@ -159,6 +161,26 @@ boundary.** Do not feed it scripts you believe are hostile.
   report. The list is `noise` in [report.go](report.go).
 
 ## Similar tools
+
+**[bashka](https://github.com/dmtrKovalenko/bashka)** answers a different
+question. It reads the script, and the scripts that one downloads, warns about
+dangerous code, and then installs the software. curlpeek runs the script in a
+container and shows what changed.
+
+| | bashka | curlpeek |
+|---|---|---|
+| How it works | static analysis | runs the script in a container |
+| Answers | "is there anything dangerous in this code?" | "which files, packages, services and users will I end up with?" |
+| Needs Docker or Podman | no | yes |
+| Time to an answer | no need to run the installer | as long as the install itself |
+| Installs the software | yes, and can update and remove it | no, your system is not touched |
+
+Use bashka as a safety check for everyday installs. Use curlpeek when you want to
+know exactly what will change, for example before running a script on a server.
+They also work together: look at the effects with curlpeek first, then install
+through bashka.
+
+Others:
 
 - [pcpb](https://github.com/federicotdn/pcpb) previews file changes made by a
   piped script in an Alpine container.
